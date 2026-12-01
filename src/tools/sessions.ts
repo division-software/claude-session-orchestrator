@@ -84,7 +84,8 @@ export async function refresh(ctx: Ctx, machine?: string): Promise<LiveSession[]
         if (owner && owner !== m.id) continue; // same name already tracked on another machine
         if (!rows.has(s.name)) {
           // Started outside the orchestrator: project is the middle of cc-<project>-<id>.
-          ctx.db.upsertSession({ name: s.name, machine: m.id, project: projectOf(ctx, s.name), status: 'idle', remote_control: 0 });
+          // Not started by us, so its Remote Control is unknown; waking it later follows the machine's setting.
+          ctx.db.upsertSession({ name: s.name, machine: m.id, project: projectOf(ctx, s.name), status: 'idle', remote_control: m.remote_control ? 1 : 0 });
         }
         const row = ctx.db.session(s.name)!;
         const seen = detectStatus(s.pane);
@@ -257,14 +258,14 @@ export function register(server: McpServer, ctx: Ctx) {
       };
     });
 
-  tool(server, ctx, 'session_start', 'Start a new Claude Code session in tmux for a project, always in the project\'s own folder (Remote Control on by default so it shows in the Claude app). The session is named after the project. Machine defaults to the project\'s machine. An unknown project name is a new project: it gets its own folder and git repo (or a clone of repo), is registered, and the folder is pre-trusted in Claude Code so no trust prompt blocks the session. It never falls back to another project\'s folder.',
+  tool(server, ctx, 'session_start', 'Start a new Claude Code session in tmux for a project, always in the project\'s own folder (Remote Control on unless remote_control is false or the machine turns it off, so it shows in the Claude app). The session is named after the project. Machine defaults to the project\'s machine. An unknown project name is a new project: it gets its own folder and git repo (or a clone of repo), is registered, and the folder is pre-trusted in Claude Code so no trust prompt blocks the session. It never falls back to another project\'s folder.',
     {
       project: z.string().describe('Project id or spoken alias, or a new project\'s name'),
       create: z.boolean().default(false).describe('Also git init an existing folder that is not its own repo (new names and missing folders are always created)'),
       repo: z.string().optional().describe('For a new project: git URL to clone (or to set as origin)'),
       machine: z.string().optional(),
       prompt: z.string().optional().describe('First message for the session'),
-      remote_control: z.boolean().default(true),
+      remote_control: z.boolean().optional().describe('Default: the machine\'s remote_control setting (on unless machines.yaml turns it off)'),
       name: z.string().optional().describe('Custom short name; becomes cc-<name>'),
       wait: WAIT(45),
     },
@@ -275,6 +276,7 @@ export function register(server: McpServer, ctx: Ctx) {
       const mid = machine ?? p?.machine ?? (ctx.cfg.machines.find((x) => x.local) ?? ctx.cfg.machines[0])?.id;
       if (!mid) throw new UserError('No machines configured.');
       const m = findMachine(ctx.cfg, mid);
+      const rc = remote_control ?? m.remote_control;
       const live = (await tmux.snapshot(m)).map((s) => s.name); // also fails fast when the machine is unreachable
       // "smart_home" must reuse smart-home, not register a second project with the same id.
       if (!p) p = ctx.cfg.projects.find((x) => x.id === slug(project));
@@ -301,12 +303,12 @@ export function register(server: McpServer, ctx: Ctx) {
       const claudeId = randomUUID();
       // The project name (cc- dropped) labels it in the Claude app and in /resume.
       const label = q(sname.slice(3));
-      const cmd = `${m.claude_cmd} --name ${label}${remote_control ? ` --remote-control ${label}` : ''} --session-id ${claudeId}${prompt ? ` ${q(prompt)}` : ''}`;
+      const cmd = `${m.claude_cmd} --name ${label}${rc ? ` --remote-control ${label}` : ''} --session-id ${claudeId}${prompt ? ` ${q(prompt)}` : ''}`;
       const started = Date.now();
       await tmux.newSession(m, sname, dir, cmd);
-      ctx.db.upsertSession({ name: sname, machine: m.id, project: p.id, status: prompt ? 'working' : 'waiting_input', remote_control: remote_control ? 1 : 0 });
+      ctx.db.upsertSession({ name: sname, machine: m.id, project: p.id, status: prompt ? 'working' : 'waiting_input', remote_control: rc ? 1 : 0 });
       ctx.db.setTranscript(sname, claudeId, null);
-      const base = `${setup ? `${setup}${trustWarning ? ` ${trustWarning}` : ' Trusted it in Claude Code.'} ` : ''}Started ${p.id} on ${m.id} as ${sname}${remote_control ? '; it shows in the Claude app' : ''}.${warning ? ` ${warning}` : ''}`;
+      const base = `${setup ? `${setup}${trustWarning ? ` ${trustWarning}` : ' Trusted it in Claude Code.'} ` : ''}Started ${p.id} on ${m.id} as ${sname}${rc ? '; it shows in the Claude app' : ''}.${warning ? ` ${warning}` : ''}`;
       const turn = prompt ? await sendAndWait(ctx, { ...ctx.db.session(sname)!, m }, wait, started) : null;
       return turn ? { ...turn, summary: `${base} ${turn.summary}`, session: sname } : { summary: base, session: sname };
     });

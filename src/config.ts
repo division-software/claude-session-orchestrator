@@ -13,6 +13,8 @@ const Machine = z.object({
   local: z.boolean().default(false),
   // Command that starts Claude Code; tests swap it for a fake.
   claude_cmd: z.string().default('claude'),
+  // Sessions on this machine get Remote Control (they show in the Claude app) unless this is false.
+  remote_control: z.boolean().default(true),
 }).refine((m) => m.local || m.ssh_host, { message: 'ssh_host is required unless local: true' });
 
 const Project = z.object({

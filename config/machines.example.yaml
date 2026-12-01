@@ -14,3 +14,4 @@ machines:
     os: macos
     projects_root: ~/Developer
     # claude_cmd: /opt/homebrew/bin/claude   # if claude is not on the non-login PATH
+    # remote_control: false                   # sessions here stay out of the Claude app (default: true)

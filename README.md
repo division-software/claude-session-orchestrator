@@ -35,7 +35,7 @@ Ask "how are my projects doing?" while you're away from the keyboard. Then start
 | `events_wait(cursor?, session?, seconds=90)` | Long-poll: blocks until a session finishes a turn, needs you, or ends (pushed by the hooks), and returns what happened with the reply text. Pass the returned `cursor` back to keep listening without missing or repeating events |
 | `machine_list()` / `machine_status(machine)` | Reachability, session count, laptop power (AC or battery); CPU, RAM, disk, GPU/VRAM, link type, LLM endpoints |
 | `session_list(machine?)` | Status: `working`, `waiting_input`, `waiting_approval`, `idle` or `stopped` |
-| `session_start(project, machine?, prompt?, remote_control=true, name?, create?, repo?)` | Refreshes the shared context, then starts Claude Code in tmux in the project's own folder, named after the project (`cc-<project>`, then `cc-<project>-2`…). `create=true` registers a new project and gives it its own folder and git repo (or clones `repo`) |
+| `session_start(project, machine?, prompt?, remote_control?, name?, create?, repo?)` | Refreshes the shared context, then starts Claude Code in tmux in the project's own folder, named after the project (`cc-<project>`, then `cc-<project>-2`…). `create=true` registers a new project and gives it its own folder and git repo (or clones `repo`). Remote Control is on, labeled with the session's name, so it shows in the Claude app, unless `remote_control=false` or the machine's `remote_control: false` |
 | `session_read(session, mode=reply\|summary\|tail)` | `reply` (default): the latest reply text, tools used and files changed, read from Claude Code's own transcript; or a short terminal status, or the cleaned terminal text |
 | `session_send(session, message, wait=90)` | Types a message, presses Enter, and waits for the reply in the same call (`wait=0` returns at once). A stopped session is woken first by resuming its conversation; a session waiting for approval is refused (use `session_approve`) |
 | `session_wait(session, seconds=60)` | Waits for a working session to finish its turn, then returns its reply |
@@ -124,7 +124,7 @@ The hosted part, in `worker/`, is a Cloudflare Worker. It handles OAuth 2.1 with
 
 ## Configuration
 
-- `machines.yaml`: `id`, `ssh_host`, `user`, `os` (`linux` or `macos`), `projects_root`, `local: true` for the hub itself, and an optional `claude_cmd`.
+- `machines.yaml`: `id`, `ssh_host`, `user`, `os` (`linux` or `macos`), `projects_root`, `local: true` for the hub itself, an optional `claude_cmd`, and `remote_control` (default `true`): sessions on the machine get Remote Control so they show in the Claude app. That covers sessions started with `session_start` and sessions the orchestrator wakes, including ones started outside it. `false` turns it off for that machine; `session_start(remote_control=true)` still turns it on for one session.
 - `projects.yaml`: `id`, spoken `aliases`, default `machine`, `path`, optional `repo` (git URL, cloned when a machine lacks the folder), and `shared` brain paths to always include. `session_start create=true` appends new projects here.
 - `llm.yaml`: `endpoints` (`id`, `machine`, `url` including `/v1`, `model`, `ctx`, `requires_ac`), `routing.order`, and `agents` (`url` or `cmd`).
 - `.env`: `EVENTS_TOKEN`, `MCP_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `PORT`, `HOST`, `DB_PATH`, `CONFIG_DIR`, `BRAIN_DIR`, `REMOTE_BRAIN_DIR`, `BRAIN_PUSH`, `LLM_TIMEOUT_S`.

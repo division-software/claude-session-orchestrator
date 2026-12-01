@@ -30,7 +30,9 @@ export function ingest(ctx: Ctx, session: string, machine: string, body: unknown
   if (existing && existing.machine !== machine) return 403; // a machine may only report its own sessions
   if (!existing) {
     if (!ctx.cfg.machines.some((m) => m.id === machine)) return 404;
-    ctx.db.upsertSession({ name: session, machine, project: projectOf(ctx, session), status: 'idle', remote_control: 0 });
+    // Not started by us; waking it later follows the machine's Remote Control setting.
+    const rc = ctx.cfg.machines.find((m) => m.id === machine)!.remote_control;
+    ctx.db.upsertSession({ name: session, machine, project: projectOf(ctx, session), status: 'idle', remote_control: rc ? 1 : 0 });
   }
   const before = ctx.db.session(session)!;
   const msg = (hook.message ?? hook.reason)?.slice(0, 500) ?? null;
