@@ -109,9 +109,9 @@ before(async () => {
   const llmUrl = `http://127.0.0.1:${(fakeLlm.address() as AddressInfo).port}/v1`;
   cfg = {
     machines: [
-      { id: 'node2', local: true, os: 'linux', projects_root: join(tmp, 'proj'), claude_cmd: FAKE },
-      { id: 'mac', local: true, os: 'macos', projects_root: '~', claude_cmd: 'claude' },
-      { id: 'macbook', ssh_host: '192.0.2.1', os: 'macos', projects_root: '~', local: false, claude_cmd: 'claude' },
+      { id: 'node2', local: true, os: 'linux', projects_root: join(tmp, 'proj'), claude_cmd: FAKE, remote_control: true },
+      { id: 'mac', local: true, os: 'macos', projects_root: '~', claude_cmd: 'claude', remote_control: true },
+      { id: 'macbook', ssh_host: '192.0.2.1', os: 'macos', projects_root: '~', local: false, claude_cmd: 'claude', remote_control: true },
     ],
     projects: [{ id: 'demo', aliases: ['the demo'], machine: 'node2', shared: [] }],
     endpoints: [
@@ -437,6 +437,40 @@ test('two-way: events_wait hears a finished session; session_send wakes a stoppe
   const tail = await call('session_read', { session: 'cc-two-way', mode: 'tail' });
   assert.match(tail.text, new RegExp(`--resume ${id}`));
   await call('session_stop', { session: 'cc-two-way', mode: 'kill', confirm: true });
+});
+
+test('Remote Control follows the machine setting, for started, adopted and woken sessions', async () => {
+  const node2 = cfg.machines[0]!;
+  const args = async (s: string) => { await wait(300); return (await call('session_read', { session: s, mode: 'tail' })).text as string; };
+  // A session started outside the orchestrator, first seen through its hook, is woken with Remote Control.
+  const hook = (s: string) => fetch(`${base}/events?session=${s}&machine=node2`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${machineToken('secret', 'node2')}` }, body: JSON.stringify({ hook_event_name: 'Stop' }),
+  });
+  assert.equal((await hook('cc-demo-outside')).status, 204);
+  assert.equal(db.session('cc-demo-outside')!.remote_control, 1);
+  db.setTranscript('cc-demo-outside', '11111111-2222-3333-4444-555555555555', null);
+  db.setStatus('cc-demo-outside', 'stopped');
+  const woke = await call('session_send', { session: 'cc-demo-outside', message: 'hi', wait: 10 });
+  assert.match(woke.summary, /^Woke demo/);
+  assert.match(await args('cc-demo-outside'), /args: --name demo-outside --remote-control demo-outside --resume 11111111-2222-3333-4444-555555555555/);
+  await call('session_stop', { session: 'cc-demo-outside', mode: 'kill', confirm: true });
+
+  node2.remote_control = false;
+  try {
+    // Off for the machine: no Remote Control, unless a start asks for it.
+    const off = await call('session_start', { project: 'demo', name: 'rc off', wait: 0 });
+    assert.doesNotMatch(off.summary, /Claude app/);
+    assert.match(await args('cc-rc-off'), /args: --name rc-off --session-id /);
+    const on = await call('session_start', { project: 'demo', name: 'rc on', remote_control: true, wait: 0 });
+    assert.match(on.summary, /it shows in the Claude app/);
+    assert.match(await args('cc-rc-on'), /args: --name rc-on --remote-control rc-on --session-id /);
+    assert.equal((await hook('cc-demo-outside2')).status, 204);
+    assert.equal(db.session('cc-demo-outside2')!.remote_control, 0);
+  } finally {
+    node2.remote_control = true;
+    for (const s of ['cc-rc-off', 'cc-rc-on']) await call('session_stop', { session: s, mode: 'kill', confirm: true });
+    db.db.prepare("DELETE FROM sessions WHERE name IN ('cc-demo-outside', 'cc-demo-outside2')").run();
+  }
 });
 
 test('session_delete stops, forgets, and optionally removes the transcript', async () => {
